@@ -206,6 +206,7 @@ struct VFIOPCIDevice {
     bool has_info_set;
     bool info_set_failed;
     bool is_running;
+    OnOffAuto ats;
     VFIODisplay *dpy;
     Notifier irqchip_change_notifier;
     VFIOPCICPR cpr;
