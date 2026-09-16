@@ -170,24 +170,6 @@ PCIDevice *pcie_find_port_first(PCIBus *bus)
     return NULL;
 }
 
-int pcie_count_ds_ports(PCIBus *bus)
-{
-    int dsp_count = 0;
-    int devfn;
-
-    for (devfn = 0; devfn < ARRAY_SIZE(bus->devices); devfn++) {
-        PCIDevice *d = bus->devices[devfn];
-
-        if (!d || !pci_is_express(d) || !d->exp.exp_cap) {
-            continue;
-        }
-        if (object_dynamic_cast(OBJECT(d), TYPE_PCIE_PORT)) {
-            dsp_count++;
-        }
-    }
-    return dsp_count;
-}
-
 static bool pcie_slot_is_hotpluggable_bus(HotplugHandler *plug_handler,
                                           BusState *bus)
 {
