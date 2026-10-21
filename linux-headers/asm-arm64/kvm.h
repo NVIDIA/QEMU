@@ -395,6 +395,12 @@ enum {
 #define KVM_ARM_VM_SMCCC_CTRL		0
 #define   KVM_ARM_VM_SMCCC_FILTER	0
 
+/* Realm creation policy, configured before the first RMI_REALM_CREATE. */
+#define KVM_ARM_VM_RMI_CTRL		1
+#define KVM_ARM_VM_RMI_MEC_POLICY	0
+#define KVM_ARM_VM_RMI_MEC_POLICY_SHARED	0
+#define KVM_ARM_VM_RMI_MEC_POLICY_PRIVATE	1
+
 /* Device Control API: ARM VGIC */
 #define KVM_DEV_ARM_VGIC_GRP_ADDR	0
 #define KVM_DEV_ARM_VGIC_GRP_DIST_REGS	1
