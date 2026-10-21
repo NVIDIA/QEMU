@@ -18,6 +18,7 @@
 #include "kvm-rme-rom.h"
 #include "migration/blocker.h"
 #include "qapi/error.h"
+#include "qapi/qapi-types-qom.h"
 #include "qemu/error-report.h"
 #include "qemu/memalign.h"
 #include "qemu/units.h"
@@ -74,6 +75,8 @@ struct RmeGuest {
     bool rom_load_notifier_registered;
     bool activated;
     uint8_t ipa_bits;
+    RmeMecPolicy mec_policy;
+    bool mec_policy_explicit;
 
     RealmDmaRegion dma_region;
     QLIST_HEAD(, RealmRamDiscardListener) ram_discard_list;
@@ -560,13 +563,47 @@ bool kvm_arm_rme_available(void)
            kvm_vm_check_extension(kvm_state, kvm_arm_rme_get_cap());
 }
 
+static int rme_configure_mec_policy(RmeGuest *guest, Error **errp)
+{
+    uint64_t policy = guest->mec_policy == RME_MEC_POLICY_PRIVATE
+        ? KVM_ARM_VM_RMI_MEC_POLICY_PRIVATE : KVM_ARM_VM_RMI_MEC_POLICY_SHARED;
+    struct kvm_device_attr attr = {
+        .group = KVM_ARM_VM_RMI_CTRL,
+        .attr = KVM_ARM_VM_RMI_MEC_POLICY,
+        .addr = (uintptr_t)&policy,
+    };
+    int ret = kvm_vm_ioctl(kvm_state, KVM_HAS_DEVICE_ATTR, &attr);
+
+    if (ret < 0) {
+        if (ret == -ENXIO && !guest->mec_policy_explicit) {
+            return 0;
+        }
+        error_setg_errno(errp, -ret,
+                         "Host kernel does not support Realm MEC policy selection");
+        return ret;
+    }
+    ret = kvm_vm_ioctl(kvm_state, KVM_SET_DEVICE_ATTR, &attr);
+    if (ret < 0) {
+        error_setg_errno(errp, -ret, "Failed to configure Realm MEC policy '%s'",
+                         RmeMecPolicy_str(guest->mec_policy));
+    }
+    return ret;
+}
+
 static int kvm_arm_rme_init(ConfidentialGuestSupport *cgs, Error **errp)
 {
     RmeGuest *guest = RME_GUEST(cgs);
+    int ret;
 
     if (!kvm_arm_rme_available()) {
         error_setg(errp, "VM doesn't support Realms");
         return -ENODEV;
+    }
+
+    /* Set the policy before population or prefaulting can create the RD. */
+    ret = rme_configure_mec_policy(guest, errp);
+    if (ret < 0) {
+        return ret;
     }
 
     error_setg(&guest->migration_blocker,
@@ -629,6 +666,22 @@ static void rme_guest_set_convert_in_place(Object *obj, bool value,
     cgs->convert_in_place = value;
 }
 
+static int rme_get_mec_policy(Object *obj, Error **errp)
+{
+    return RME_GUEST(obj)->mec_policy;
+}
+
+static void rme_set_mec_policy(Object *obj, int value, Error **errp)
+{
+    if (CONFIDENTIAL_GUEST_SUPPORT(obj)->ready) {
+        error_setg(errp,
+                   "Realm MEC policy cannot change after KVM initialization");
+        return;
+    }
+    RME_GUEST(obj)->mec_policy = value;
+    RME_GUEST(obj)->mec_policy_explicit = true;
+}
+
 static void rme_guest_class_init(ObjectClass *oc, const void *data)
 {
     ConfidentialGuestSupportClass *klass = CONFIDENTIAL_GUEST_SUPPORT_CLASS(oc);
@@ -637,6 +690,11 @@ static void rme_guest_class_init(ObjectClass *oc, const void *data)
     oc->unparent = rme_guest_unparent;
     klass->kvm_init = kvm_arm_rme_init;
     ucc->can_be_deleted = rme_guest_can_be_deleted;
+    object_class_property_add_enum(oc, "mec-policy", "RmeMecPolicy",
+                                  &RmeMecPolicy_lookup, rme_get_mec_policy,
+                                  rme_set_mec_policy);
+    object_class_property_set_description(oc, "mec-policy",
+            "Realm MEC policy (private or shared; default private when supported)");
     object_class_property_add_bool(oc, "convert-in-place",
                                    rme_guest_get_convert_in_place,
                                    rme_guest_set_convert_in_place);
@@ -648,6 +706,7 @@ static void rme_guest_init(Object *obj)
 {
     RmeGuest *guest = RME_GUEST(obj);
 
+    guest->mec_policy = RME_MEC_POLICY_PRIVATE;
     QLIST_INIT(&guest->ram_discard_list);
     qemu_mutex_init(&guest->ram_discard_lock);
 }

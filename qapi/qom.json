@@ -1209,9 +1209,24 @@
             '*node-affinity': ['uint16'] } }
 
 ##
+# @RmeMecPolicy:
+#
+# @shared: Share a memory encryption context with other Realms.
+#
+# @private: Use a memory encryption context exclusive to this Realm.
+#
+# Since: 11.0
+##
+{ 'enum': 'RmeMecPolicy', 'data': [ 'shared', 'private' ] }
+
+##
 # @RmeGuestProperties:
 #
 # Properties for rme-guest objects.
+#
+# @mec-policy: Realm memory encryption policy (default: private when
+#     supported by the host).  If omitted when policy selection is
+#     unsupported, the host's existing policy is used.
 #
 # @convert-in-place: use a single guest_memfd for shared and private
 #     Realm memory, preserving the backing pages across conversions.
@@ -1220,7 +1235,8 @@
 # Since: 11.0
 ##
 { 'struct': 'RmeGuestProperties',
-  'data': { '*convert-in-place': 'bool' } }
+  'data': { '*convert-in-place': 'bool',
+            '*mec-policy': 'RmeMecPolicy' } }
 
 ##
 # @ObjectType:
