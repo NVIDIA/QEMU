@@ -76,7 +76,9 @@ struct RmeGuest {
     bool activated;
     uint8_t ipa_bits;
     RmeMecPolicy mec_policy;
+    RmeLfaPolicy lfa_policy;
     bool mec_policy_explicit;
+    bool lfa_policy_explicit;
 
     RealmDmaRegion dma_region;
     QLIST_HEAD(, RealmRamDiscardListener) ram_discard_list;
@@ -590,6 +592,33 @@ static int rme_configure_mec_policy(RmeGuest *guest, Error **errp)
     return ret;
 }
 
+static int rme_configure_lfa_policy(RmeGuest *guest, Error **errp)
+{
+    uint64_t policy = guest->lfa_policy == RME_LFA_POLICY_ALLOW
+        ? KVM_ARM_VM_RMI_LFA_POLICY_ALLOW : KVM_ARM_VM_RMI_LFA_POLICY_DISALLOW;
+    struct kvm_device_attr attr = {
+        .group = KVM_ARM_VM_RMI_CTRL,
+        .attr = KVM_ARM_VM_RMI_LFA_POLICY,
+        .addr = (uintptr_t)&policy,
+    };
+    int ret = kvm_vm_ioctl(kvm_state, KVM_HAS_DEVICE_ATTR, &attr);
+
+    if (ret < 0) {
+        if (ret == -ENXIO && !guest->lfa_policy_explicit) {
+            return 0;
+        }
+        error_setg_errno(errp, -ret,
+                         "Host kernel does not support Realm LFA policy selection");
+        return ret;
+    }
+    ret = kvm_vm_ioctl(kvm_state, KVM_SET_DEVICE_ATTR, &attr);
+    if (ret < 0) {
+        error_setg_errno(errp, -ret, "Failed to configure Realm LFA policy '%s'",
+                         RmeLfaPolicy_str(guest->lfa_policy));
+    }
+    return ret;
+}
+
 static int kvm_arm_rme_init(ConfidentialGuestSupport *cgs, Error **errp)
 {
     RmeGuest *guest = RME_GUEST(cgs);
@@ -602,6 +631,10 @@ static int kvm_arm_rme_init(ConfidentialGuestSupport *cgs, Error **errp)
 
     /* Set the policy before population or prefaulting can create the RD. */
     ret = rme_configure_mec_policy(guest, errp);
+    if (ret < 0) {
+        return ret;
+    }
+    ret = rme_configure_lfa_policy(guest, errp);
     if (ret < 0) {
         return ret;
     }
@@ -682,6 +715,22 @@ static void rme_set_mec_policy(Object *obj, int value, Error **errp)
     RME_GUEST(obj)->mec_policy_explicit = true;
 }
 
+static int rme_get_lfa_policy(Object *obj, Error **errp)
+{
+    return RME_GUEST(obj)->lfa_policy;
+}
+
+static void rme_set_lfa_policy(Object *obj, int value, Error **errp)
+{
+    if (CONFIDENTIAL_GUEST_SUPPORT(obj)->ready) {
+        error_setg(errp,
+                   "Realm LFA policy cannot change after KVM initialization");
+        return;
+    }
+    RME_GUEST(obj)->lfa_policy = value;
+    RME_GUEST(obj)->lfa_policy_explicit = true;
+}
+
 static void rme_guest_class_init(ObjectClass *oc, const void *data)
 {
     ConfidentialGuestSupportClass *klass = CONFIDENTIAL_GUEST_SUPPORT_CLASS(oc);
@@ -695,6 +744,11 @@ static void rme_guest_class_init(ObjectClass *oc, const void *data)
                                   rme_set_mec_policy);
     object_class_property_set_description(oc, "mec-policy",
             "Realm MEC policy (private or shared; default private when supported)");
+    object_class_property_add_enum(oc, "lfa-policy", "RmeLfaPolicy",
+                                  &RmeLfaPolicy_lookup, rme_get_lfa_policy,
+                                  rme_set_lfa_policy);
+    object_class_property_set_description(oc, "lfa-policy",
+            "Realm LFA requirement (allow or disallow; default allow)");
     object_class_property_add_bool(oc, "convert-in-place",
                                    rme_guest_get_convert_in_place,
                                    rme_guest_set_convert_in_place);
@@ -707,6 +761,7 @@ static void rme_guest_init(Object *obj)
     RmeGuest *guest = RME_GUEST(obj);
 
     guest->mec_policy = RME_MEC_POLICY_PRIVATE;
+    guest->lfa_policy = RME_LFA_POLICY_ALLOW;
     QLIST_INIT(&guest->ram_discard_list);
     qemu_mutex_init(&guest->ram_discard_lock);
 }
