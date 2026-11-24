@@ -141,6 +141,7 @@ typedef struct VFIOCXL {
     hwaddr fmws_base;                /* base of the memory window */
     uint64_t fmws_size;              /* size of the memory window */
     VFIORegion comp_regs_region;     /* trapped HDM decoder block */
+    bool comp_regs_mapped;           /* trap overlaid on the component BAR */
     hwaddr mapped_base;              /* GPA the HDM memory is mapped at */
     bool dpa_mapped;                 /* HDM memory currently in system memory */
     uint32_t guest_base_lo;          /* decoder base low the guest wrote */
