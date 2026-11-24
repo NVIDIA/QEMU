@@ -3285,11 +3285,12 @@ bool vfio_pci_populate_device(VFIOPCIDevice *vdev, Error **errp)
     return true;
 }
 
-static void vfio_cxl_teardown(VFIOPCIDevice *vdev);
+static void vfio_cxl_exit(VFIOPCIDevice *vdev);
+static void vfio_cxl_finalize(VFIOPCIDevice *vdev);
 
 void vfio_pci_put_device(VFIOPCIDevice *vdev)
 {
-    vfio_cxl_teardown(vdev);
+    vfio_cxl_finalize(vdev);
 #ifdef CONFIG_IOMMUFD
     /*
      * Only TYPE_VFIO_PCI installs this handler (see vfio_pci_init()).  Sibling
@@ -4236,6 +4237,7 @@ static bool vfio_cxl_setup(VFIOPCIDevice *vdev, Error **errp)
     memory_region_add_subregion_overlap(vdev->bars[cxl->comp_bar].mr,
                                         cxl->hdm_offset,
                                         cxl->comp_regs_region.mem, 1);
+    cxl->comp_regs_mapped = true;
 
     if (DEVICE(vdev)->hotplugged) {
         /*
@@ -4256,38 +4258,45 @@ static bool vfio_cxl_setup(VFIOPCIDevice *vdev, Error **errp)
     return true;
 
 err:
-    vfio_cxl_teardown(vdev);
+    /* The regions are freed at finalize, like the BAR regions. */
+    vfio_cxl_exit(vdev);
     return false;
 }
 
-static void vfio_cxl_teardown(VFIOPCIDevice *vdev)
+/*
+ * Undo what vfio_cxl_setup() installed: the machine_done notifier, the HDM
+ * decoder trap over the component BAR, the HDM memory overlay in system memory
+ * and the region mmaps. This runs at unrealize, before vfio_pci_bars_exit(),
+ * because QOM destroys the BAR MemoryRegion before vfio_pci_finalize() runs.
+ * Each step checks its own state, so it also unwinds a partial setup.
+ */
+static void vfio_cxl_exit(VFIOPCIDevice *vdev)
 {
     VFIOCXL *cxl = &vdev->cxl;
 
-    if (!cxl->enabled) {
-        return;
-    }
-
-    if (cxl->comp_regs_region.mem) {
-        if (vdev->bars[cxl->comp_bar].mr) {
-            memory_region_del_subregion(vdev->bars[cxl->comp_bar].mr,
-                                        cxl->comp_regs_region.mem);
-        }
-        vfio_region_exit(&cxl->comp_regs_region);
-        vfio_region_finalize(&cxl->comp_regs_region);
-    }
-
-    vfio_cxl_unmap_mem(vdev);
-
-    if (cxl->mem_region.mem) {
-        vfio_region_exit(&cxl->mem_region);
-        vfio_region_finalize(&cxl->mem_region);
-    }
+    cxl->enabled = false;
 
     if (cxl->machine_done.notify) {
         qemu_remove_machine_init_done_notifier(&cxl->machine_done);
         cxl->machine_done.notify = NULL;
     }
+
+    if (cxl->comp_regs_mapped) {
+        memory_region_del_subregion(vdev->bars[cxl->comp_bar].mr,
+                                    cxl->comp_regs_region.mem);
+        cxl->comp_regs_mapped = false;
+    }
+
+    vfio_cxl_unmap_mem(vdev);
+    vfio_region_exit(&cxl->comp_regs_region);
+    vfio_region_exit(&cxl->mem_region);
+}
+
+/* Free the CXL regions. Runs from vfio_pci_put_device() at finalize. */
+static void vfio_cxl_finalize(VFIOPCIDevice *vdev)
+{
+    vfio_region_finalize(&vdev->cxl.comp_regs_region);
+    vfio_region_finalize(&vdev->cxl.mem_region);
 }
 
 static void vfio_pci_realize(PCIDevice *pdev, Error **errp)
@@ -4521,15 +4530,14 @@ static void vfio_exitfn(PCIDevice *pdev)
     }
     vfio_pci_teardown_msi(vdev);
     vfio_pci_disable_rp_atomics(vdev);
-    vfio_pci_bars_exit(vdev);
     /*
-     * The committed HDM overlay is a subregion of system memory owned by this
-     * device, so it holds a reference that would keep the object alive past
-     * unrealize and block instance_finalize (where vfio_cxl_teardown otherwise
-     * runs). Drop it here; the call is idempotent for a device that never
-     * mapped or is not CXL.
+     * Detach the CXL overlays before the BARs go: the decoder trap is a
+     * subregion of a BAR, and the committed HDM overlay is a subregion of
+     * system memory that holds a reference on this device, which would block
+     * instance_finalize. A no-op for a device that is not CXL.
      */
-    vfio_cxl_unmap_mem(vdev);
+    vfio_cxl_exit(vdev);
+    vfio_pci_bars_exit(vdev);
     vfio_migration_exit(vbasedev);
 #ifdef CONFIG_IOMMUFD
     /* The vDEVICE must go before the vIOMMU, and both before the hiod */
