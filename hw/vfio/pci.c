@@ -1442,6 +1442,7 @@ uint32_t vfio_pci_read_config(PCIDevice *pdev, uint32_t addr, int len)
 }
 
 static void vfio_cxl_decoder_changed(VFIOPCIDevice *vdev);
+static void vfio_cxl_reset_remap(VFIOPCIDevice *vdev);
 static void vfio_cxl_unmap_mem(VFIOPCIDevice *vdev);
 
 /*
@@ -1472,6 +1473,29 @@ static bool vfio_cxl_flr_write(VFIOPCIDevice *vdev, uint32_t addr,
         }
     }
     return false;
+}
+
+/* Initiate CXL Reset, bit 2 of the CXL Device DVSEC Control2 register */
+#define VFIO_CXL_DVSEC_CTRL2_INIT_CXL_RESET 0x4
+
+/*
+ * Return true if this config write sets Initiate CXL Reset in the CXL Device
+ * DVSEC Control2 register. Like the FLR bits it is a self-clearing doorbell,
+ * so inspect the written value. Other Control2 writes, such as Disable Caching
+ * or Initiate Cache Write Back and Invalidation, do not reset the device.
+ */
+static bool vfio_cxl_reset_write(VFIOPCIDevice *vdev, uint32_t addr,
+                                 uint32_t val, int len)
+{
+    uint32_t off;
+
+    if (!vdev->cxl.dvsec_offset) {
+        return false;
+    }
+    /* The bit is in the low byte of Control2. */
+    off = vdev->cxl.dvsec_offset + offsetof(CXLDVSECDevice, ctrl2);
+    return off >= addr && off < addr + len &&
+           ((val >> (8 * (off - addr))) & VFIO_CXL_DVSEC_CTRL2_INIT_CXL_RESET);
 }
 
 void vfio_pci_write_config(PCIDevice *pdev,
@@ -1572,24 +1596,25 @@ void vfio_pci_write_config(PCIDevice *pdev,
             }
         }
     } else {
+        uint8_t old_pm_state = pdev->pm_cap ?
+            (pci_get_word(pdev->config + pdev->pm_cap + PCI_PM_CTRL) &
+             PCI_PM_CTRL_STATE_MASK) : 0;
+
         /* Write everything to QEMU to keep emulated bits correct */
         pci_default_write_config(pdev, addr, val, len);
 
         /*
-         * A guest CXL reset is a write to the CXL Device DVSEC ctrl2 register,
-         * forwarded to the kernel above, which re-commits this firmware-fixed
-         * decoder. If the guest decommitted the decoder before the reset, which
-         * unmapped the HDM memory, that re-commit is not otherwise visible to
-         * QEMU, so rescan the decoder here to restore the mapping. Gated on
-         * memory decoding still being enabled, like the enable path above.
+         * A guest CXL reset is a write that sets Initiate CXL Reset in the CXL
+         * Device DVSEC ctrl2 register, forwarded to the kernel above, which
+         * re-commits this firmware-fixed decoder. If the guest decommitted the
+         * decoder before the reset, which unmapped the HDM memory, that
+         * re-commit is not otherwise visible to QEMU, so remap the decoder
+         * here to restore the mapping. Gated on memory decoding still being
+         * enabled, like the enable path above.
          */
-        if (vdev->cxl.enabled && vdev->cxl.dvsec_offset &&
-            ranges_overlap(addr, len,
-                           vdev->cxl.dvsec_offset +
-                               offsetof(CXLDVSECDevice, ctrl2),
-                           sizeof_field(CXLDVSECDevice, ctrl2)) &&
+        if (vdev->cxl.enabled && vfio_cxl_reset_write(vdev, addr, val, len) &&
             (pci_get_word(pdev->config + PCI_COMMAND) & PCI_COMMAND_MEMORY)) {
-            vfio_cxl_decoder_changed(vdev);
+            vfio_cxl_reset_remap(vdev);
         }
 
         /*
@@ -1598,14 +1623,16 @@ void vfio_pci_write_config(PCIDevice *pdev,
          * firmware-fixed decoder just like a reset. That re-commit is not
          * otherwise visible to QEMU, so on the transition back to D0 rescan
          * the decoder to restore a mapping the guest dropped before it
-         * suspended. Gated on memory decoding, like the paths above.
+         * suspended. A PMCSR write that leaves the device in D0, such as a
+         * PME_Status clear, is not a transition and keeps the mapping. Gated
+         * on memory decoding, like the paths above.
          */
-        if (vdev->cxl.enabled && pdev->pm_cap &&
+        if (vdev->cxl.enabled && pdev->pm_cap && old_pm_state &&
             range_covers_byte(addr, len, pdev->pm_cap + PCI_PM_CTRL) &&
             (pci_get_word(pdev->config + pdev->pm_cap + PCI_PM_CTRL) &
              PCI_PM_CTRL_STATE_MASK) == 0 &&
             (pci_get_word(pdev->config + PCI_COMMAND) & PCI_COMMAND_MEMORY)) {
-            vfio_cxl_decoder_changed(vdev);
+            vfio_cxl_reset_remap(vdev);
         }
 
         /*
@@ -1618,7 +1645,7 @@ void vfio_pci_write_config(PCIDevice *pdev,
          */
         if (vdev->cxl.enabled && vfio_cxl_flr_write(vdev, addr, val, len) &&
             (pci_get_word(pdev->config + PCI_COMMAND) & PCI_COMMAND_MEMORY)) {
-            vfio_cxl_decoder_changed(vdev);
+            vfio_cxl_reset_remap(vdev);
         }
     }
 
@@ -3972,6 +3999,29 @@ static void vfio_cxl_decoder_changed(VFIOPCIDevice *vdev)
 
     /* No committed decoder in the block: tear down any existing mapping. */
     vfio_cxl_unmap_mem(vdev);
+}
+
+/*
+ * The kernel revokes the HDM memory's dma-buf across a CXL Reset, an FLR or a
+ * low-power cycle, and re-arms it once the device is back in D0. That drops
+ * the device's IOAS mapping of the memory. CPU access recovers through the VMA
+ * fault handler, but device DMA (ATS) does not until the IOAS is mapped again.
+ *
+ * vfio_cxl_decoder_changed() keeps a mapping already at the CFMWS base, and
+ * removing and re-adding the overlay in one transaction leaves the flat view
+ * unchanged, so the VFIO listener would see neither. Unmap in a transaction of
+ * its own first, so the listener drops the stale IOVA, then rescan to map the
+ * re-armed dma-buf again. Removing the memslot also drops a Realm's private
+ * attributes for the range, so call this only for an actual reset.
+ *
+ * The reset also returns the decoder to its firmware-committed base, so forget
+ * any base the guest wrote before it.
+ */
+static void vfio_cxl_reset_remap(VFIOPCIDevice *vdev)
+{
+    vdev->cxl.guest_base_written = false;
+    vfio_cxl_unmap_mem(vdev);
+    vfio_cxl_decoder_changed(vdev);
 }
 
 static uint64_t vfio_cxl_comp_regs_read(void *opaque, hwaddr addr,
