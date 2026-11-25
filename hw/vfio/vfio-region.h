@@ -28,6 +28,7 @@ typedef struct VFIORegion {
     uint32_t flags; /* VFIO region flags (rd/wr/mmap) */
     uint32_t nr_mmaps;
     VFIOMmap *mmaps;
+    int dmabuf_fd; /* dma-buf shared by the mmap RAMBlocks, or -1 */
     uint8_t nr; /* cache the region number for debug */
     bool post_wr; /* writes can be posted */
 } VFIORegion;

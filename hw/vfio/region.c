@@ -247,6 +247,7 @@ static int vfio_region_do_setup(Object *obj, VFIODevice *vbasedev,
     region->fd_offset = info->offset;
     region->nr = index;
     region->post_wr = false;
+    region->dmabuf_fd = -1;
 
     if (region->size) {
         region->mem = g_new0(MemoryRegion, 1);
@@ -349,6 +350,9 @@ static bool vfio_region_create_dma_buf(VFIORegion *region, Error **errp)
         return false;
     }
 
+    /* The region owns the fd and closes it once, at exit or finalize. */
+    region->dmabuf_fd = ret;
+
     /* Assign the dmabuf fd to associated RAMBlock */
     for (i = 0; i < region->nr_mmaps; i++) {
         MemoryRegion *mr = &region->mmaps[i].mem;
@@ -362,6 +366,14 @@ static bool vfio_region_create_dma_buf(VFIORegion *region, Error **errp)
                                  region->mmaps[i].size);
     }
     return true;
+}
+
+static void vfio_region_close_dma_buf(VFIORegion *region)
+{
+    if (region->dmabuf_fd >= 0) {
+        close(region->dmabuf_fd);
+        region->dmabuf_fd = -1;
+    }
 }
 
 int vfio_region_mmap(VFIORegion *region)
@@ -499,6 +511,9 @@ void vfio_region_exit(VFIORegion *region)
         }
     }
 
+    /* The mmap subregions that shared the dma-buf fd have been removed. */
+    vfio_region_close_dma_buf(region);
+
     trace_vfio_region_exit(region->vbasedev->name, region->nr);
 }
 
@@ -515,6 +530,9 @@ void vfio_region_finalize(VFIORegion *region)
             munmap(region->mmaps[i].mmap, region->mmaps[i].size);
         }
     }
+
+    /* For a region that did not go through vfio_region_exit() */
+    vfio_region_close_dma_buf(region);
 
     g_free(region->mem);
     g_free(region->mmaps);
