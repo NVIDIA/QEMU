@@ -1,3 +1,13 @@
+qemu (1:11.0.0+nvidia-unstable16-1) noble; urgency=medium
+
+  * Revert "NVIDIA: SAUCE: WAR: hw/arm/smmuv3: Preserve the STE-only HWPT ABI in accel mode"
+  * Revert "NVIDIA: SAUCE: linux-headers: Update iommufd.h for bypass ATS control"
+  * Revert "NVIDIA: SAUCE: pci: Add an IOMMU callback for ATS state changes"
+  * Revert "NVIDIA: SAUCE: vfio/pci: Notify the IOMMU of ATS state changes"
+  * Revert "NVIDIA: SAUCE: hw/arm/smmuv3-realm: Switch bypass HWPTs with PCI ATS"
+
+ -- Matthew R. Ochs <mochs@nvidia.com>  Wed, 02 Dec 2026 17:38:33 -0500
+
 qemu (1:11.0.0+nvidia-unstable15-1) noble; urgency=medium
 
   * NVIDIA: SAUCE: Set INIT_SHARED flag only when guest requires it
