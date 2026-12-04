@@ -1,3 +1,34 @@
+qemu (1:11.0.0+nvidia-unstable17-1) noble; urgency=medium
+
+  * NVIDIA: SAUCE: hw/vfio/region: Close the dma-buf fd at region teardown
+  * NVIDIA: VR: SAUCE: hw/vfio/pci: Release the CXL regions at unrealize and on a failed setup
+  * NVIDIA: VR: SAUCE: hw/vfio/pci: Remap the CXL memory after a device reset
+  * NVIDIA: VR: SAUCE: hw/pci-host: Emit a _DSM on pxb-cxl to preserve firmware PCI config
+  * NVIDIA: VR: SAUCE: hw/arm/smmu-common: Allow pxb-cxl as an SMMUv3 primary bus
+  * NVIDIA: VR: SAUCE: docs/cxl: Document CXL Type-2 device passthrough
+  * NVIDIA: VR: SAUCE: hw/vfio/pci: Map the CXL memory on the guest decoder commit
+  * NVIDIA: VR: SAUCE: hw/vfio/pci: Bind a CXL device to its fixed memory window
+  * NVIDIA: VR: SAUCE: hw/vfio/pci: Back the CXL memory with a RAM-device region
+  * NVIDIA: VR: SAUCE: hw/vfio/pci: Enforce the passthrough topology for a CXL device
+  * NVIDIA: VR: SAUCE: hw/vfio/pci: Detect a CXL Type-2 device and read its geometry
+  * NVIDIA: VR: SAUCE: hw/vfio/region: Add vfio_region_setup_with_ops()
+  * NVIDIA: VR: SAUCE: linux-headers: Update vfio.h for CXL Type-2 passthrough
+  * vfio: Clean up vfio_region_unmap()
+  * hw/cxl: Define cxl_fmws_get_all_sorted() stub
+  * Revert "NVIDIA: VR: SAUCE: hw/arm/virt: Add CXL FMWS PA window for device memory"
+  * Revert "NVIDIA: VR: SAUCE: hw/arm/virt: Resize CXL high MMIO with PCIe"
+  * Revert "NVIDIA: VR: SAUCE: cxl: Add preserve_config to pxb-cxl OSC method"
+  * Revert "NVIDIA: VR: SAUCE: hw/arm/smmu-common: Allow pxb-cxl as SMMUv3 primary bus"
+  * Revert "NVIDIA: VR: SAUCE: linux-headers: Update vfio.h for CXL Type-2 device passthrough"
+  * Revert "NVIDIA: VR: SAUCE: hw/vfio/region: Add vfio_region_setup_with_ops() for custom region ops"
+  * Revert "NVIDIA: VR: SAUCE: hw/vfio/pci: Add CXL Type-2 device detection and region setup"
+  * Revert "NVIDIA: VR: SAUCE: hw/vfio/pci: Wire CXL component-register BAR with COMP_REGS overlay"
+  * Revert "NVIDIA: VR: SAUCE: hw/vfio+cxl: Program HDM decoder 0 at machine_done for firmware-committed devices"
+  * Revert "NVIDIA: VR: SAUCE: hw/vfio+cxl: Program HDM decoder 0 with the per-device CFMWS base"
+  * Revert "NVIDIA: SAUCE: hw/vfio+cxl: Reject a DPA region that is not mmap-capable"
+
+ -- Matthew R. Ochs <mochs@nvidia.com>  Fri, 04 Dec 2026 10:24:30 -0500
+
 qemu (1:11.0.0+nvidia-unstable16-1) noble; urgency=medium
 
   * Revert "NVIDIA: SAUCE: WAR: hw/arm/smmuv3: Preserve the STE-only HWPT ABI in accel mode"
