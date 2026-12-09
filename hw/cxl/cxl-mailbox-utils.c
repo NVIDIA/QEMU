@@ -1711,7 +1711,8 @@ static CXLRetCode cmd_features_set_feature(const struct cxl_cmd *cmd,
                                            CXLCCI *cci)
 {
     CXLSetFeatureInHeader *hdr = (void *)payload_in;
-    CXLSetFeatureInfo *set_feat_info;
+    CXLSetFeatureInfo next;
+    CXLSetFeatureInfo *set_feat_info = &next;
     uint16_t bytes_to_copy = 0;
     uint8_t data_transfer_flag;
     CXLType3Dev *ct3d;
@@ -1725,7 +1726,8 @@ static CXLRetCode cmd_features_set_feature(const struct cxl_cmd *cmd,
         return CXL_MBOX_UNSUPPORTED;
     }
     ct3d = CXL_TYPE3(cci->d);
-    set_feat_info = &ct3d->set_feat_info;
+    /* Stage set_feat_info updates in next until the command succeeds. */
+    next = ct3d->set_feat_info;
 
     if (!qemu_uuid_is_null(&set_feat_info->uuid) &&
         !qemu_uuid_is_equal(&hdr->uuid, &set_feat_info->uuid)) {
@@ -1976,6 +1978,8 @@ static CXLRetCode cmd_features_set_feature(const struct cxl_cmd *cmd,
         set_feat_info->data_size = 0;
     }
 
+    /* Route all successful returns through this writeback. */
+    ct3d->set_feat_info = next;
     return CXL_MBOX_SUCCESS;
 }
 
