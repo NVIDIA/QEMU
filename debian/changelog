@@ -1,3 +1,10 @@
+qemu (1:11.0.0+nvidia-unstable16+cca1-1) noble; urgency=medium
+
+  * Start the CCA release series from unstable16 to retain compatibility
+    with the vfio-cxl uAPI in linux-nvidia-bos 7.0.
+
+ -- Matthew R. Ochs <mochs@nvidia.com>  Tue, 15 Dec 2026 10:33:58 -0800
+
 qemu (1:11.0.0+nvidia-unstable16-1) noble; urgency=medium
 
   * Revert "NVIDIA: SAUCE: WAR: hw/arm/smmuv3: Preserve the STE-only HWPT ABI in accel mode"
