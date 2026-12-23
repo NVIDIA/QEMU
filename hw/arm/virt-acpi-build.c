@@ -614,7 +614,12 @@ static void nvidia_dev_unassigned_mmio64(PCIBus *bus, PCIDevice *dev,
         return;
     }
 
-    ncfg->rsize = base >= limit ? 0x100000 : limit - base + 1;
+    /* The window of this port is disabled, so there is nothing to assign */
+    if (base >= limit) {
+        return;
+    }
+
+    ncfg->rsize = limit - base + 1;
     ncfg->search_mmio64 = true;
     nvidia_get_bridge_window(bus, ncfg);
 
@@ -627,12 +632,8 @@ static void nvidia_dev_unassigned_mmio64(PCIBus *bus, PCIDevice *dev,
         /* TODO: check conflicts with the extended window */
     }
 
-    if (base >= limit) {
-        nvidia_update_bridge_window(sbus, ncfg->rbase, ncfg->rlimit);
-    } else {
-        ncfg->rbase -= base;
-        pci_for_each_device_under_bus(sbus, nvidia_dev_shift_mmio64, ncfg);
-    }
+    ncfg->rbase -= base;
+    pci_for_each_device_under_bus(sbus, nvidia_dev_shift_mmio64, ncfg);
 
     ncfg->wbase64 = cfg->mmio64.base + cfg->mmio64.size / 2;
     ncfg->wlimit64 = ncfg->wbase64 + (cfg->mmio64.size / 2) - 1;
